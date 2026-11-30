@@ -1,0 +1,14 @@
+# Dados brutos
+data/
+*.csv
+
+# Credenciais
+.env
+
+# Ambiente virtual e cache Python
+.venv/
+__pycache__/
+*.pyc
+
+# Configurações do PyCharm
+.idea/

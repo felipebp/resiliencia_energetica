@@ -2,6 +2,14 @@
 
 **Engenharia Analítica, Modelagem Estatística Não Paramétrica e Suporte à Decisão para *Siting* de Infraestruturas Críticas**
 
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat&logo=python&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat&logo=postgresql&logoColor=white)
+![SQL](https://img.shields.io/badge/SQL-Analytics_%26_Window_Functions-CC2927?style=flat)
+![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard_Interativa-FF4B4B?style=flat&logo=streamlit&logoColor=white)
+![Plotly](https://img.shields.io/badge/Plotly-Visualiza%C3%A7%C3%B5es-3F4F75?style=flat&logo=plotly&logoColor=white)
+
+---
+
 ## 1. Visão Geral e Propósito
 
 O Nordeste brasileiro consolidou-se como polo estratégico para a expansão de **data centers de hiperescala, plantas industriais eletrointensivas e complexos hospitalares**, impulsionado pela oferta de energia renovável e conectividade submarina. Contudo, a viabilidade operacional de cargas críticas depende diretamente da confiabilidade da rede de distribuição local e da velocidade de recomposição após falhas.

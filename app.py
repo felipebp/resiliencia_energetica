@@ -1,0 +1,553 @@
+"""
+PROJETO: Resiliência Energética no Nordeste (ANEEL 2025)
+ARQUIVO: app.py
+DESCRIÇÃO: Dashboard interativa em Streamlit + Plotly para apresentação
+           executiva e suporte à decisão de siting de infraestruturas críticas
+           (data centers, hospitais e plantas industriais) no Nordeste.
+"""
+
+import os
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import streamlit as st
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
+
+
+st.set_page_config(
+    page_title="Resiliência Energética NE | ANEEL 2025",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def get_engine():
+    """Cria a ligação SQLAlchemy a partir do .env ou st.secrets."""
+    project_root = Path(__file__).resolve().parent
+    load_dotenv(project_root / ".env")
+
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        return create_engine(database_url)
+
+    host = os.getenv("DB_HOST") or os.getenv("POSTGRES_HOST") or "localhost"
+    port = os.getenv("DB_PORT") or os.getenv("POSTGRES_PORT") or "5432"
+    dbname = os.getenv("DB_NAME") or os.getenv("POSTGRES_DB") or "postgres"
+    user = os.getenv("DB_USER") or os.getenv("POSTGRES_USER") or "postgres"
+    password = (
+        os.getenv("DB_PASSWORD")
+        or os.getenv("DB_PASS")
+        or os.getenv("POSTGRES_PASSWORD")
+        or os.getenv("PGPASSWORD")
+    )
+
+    if not password:
+        return None
+
+    encoded_pwd = quote_plus(password)
+    conn_str = f"postgresql+psycopg2://{user}:{encoded_pwd}@{host}:{port}/{dbname}"
+    return create_engine(conn_str)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_data():
+    """
+    Carrega as views analíticas e o ranking ICR diretamente do PostgreSQL.
+    Caso o banco não esteja acessível (ex.: deploy público em nuvem),
+    utiliza o CSV exportado em reports/ranking_icr_conjuntos.csv como fallback.
+    """
+    project_root = Path(__file__).resolve().parent
+    csv_fallback = project_root / "reports" / "ranking_icr_conjuntos.csv"
+
+    data = {
+        "fonte": "PostgreSQL (aneel_analytics)",
+        "distribuidoras": pd.DataFrame(),
+        "tensao": pd.DataFrame(),
+        "sazonalidade": pd.DataFrame(),
+        "curva_horaria": pd.DataFrame(),
+        "ranking_icr": pd.DataFrame(),
+    }
+
+    engine = get_engine()
+    if engine is not None:
+        try:
+            data["distribuidoras"] = pd.read_sql(
+                """
+                SELECT sig_agente, total_ocorrencias, p50_h, p90_h, p99_h, max_h
+                FROM aneel_analytics.vw_resiliencia_distribuidoras
+                ORDER BY p90_h ASC, p99_h ASC
+                """,
+                engine,
+            )
+            data["tensao"] = pd.read_sql(
+                """
+                SELECT sig_agente, classe_tensao, total_ocorrencias, chi_total, p50_h, p90_h, p99_h
+                FROM aneel_analytics.vw_perfil_tensao_ne
+                ORDER BY sig_agente ASC, classe_tensao ASC
+                """,
+                engine,
+            )
+            data["sazonalidade"] = pd.read_sql(
+                """
+                SELECT sig_agente, mes, total_ocorrencias, chi_total, p50_h, p90_h
+                FROM aneel_analytics.vw_sazonalidade_mt_at
+                ORDER BY mes ASC, sig_agente ASC
+                """,
+                engine,
+            )
+            data["curva_horaria"] = pd.read_sql(
+                """
+                SELECT hora_dia, total_ocorrencias, chi_total, p50_h, p90_h, p99_h
+                FROM aneel_analytics.vw_curva_horaria_mt_at
+                ORDER BY hora_dia ASC
+                """,
+                engine,
+            )
+            data["ranking_icr"] = pd.read_sql(
+                """
+                SELECT *
+                FROM aneel_analytics.ranking_icr_conjuntos
+                ORDER BY ranking_geral ASC
+                """,
+                engine,
+            )
+            return data
+        except Exception:
+            pass
+
+    if csv_fallback.exists():
+        data["fonte"] = "CSV Local (reports/ranking_icr_conjuntos.csv)"
+        data["ranking_icr"] = pd.read_csv(csv_fallback, sep=";")
+
+    return data
+
+
+def main():
+    st.title("⚡ Resiliência Energética no Nordeste — ANEEL 2025")
+    st.caption(
+        "Avaliação probabilística e modelagem multicritério para siting de "
+        "infraestruturas críticas (Data Centers, Hospitais e Indústrias)"
+    )
+
+    data = load_data()
+    df_rank = data["ranking_icr"]
+    df_dist = data["distribuidoras"]
+    df_tensao = data["tensao"]
+    df_saz = data["sazonalidade"]
+    df_hora = data["curva_horaria"]
+
+    if df_rank.empty:
+        st.error(
+            "Não foi possível carregar os dados do PostgreSQL nem o ficheiro "
+            "reports/ranking_icr_conjuntos.csv. Execute primeiro `python src/scoring.py`."
+        )
+        st.stop()
+
+    # Barra Lateral: Filtros Globais
+    with st.sidebar:
+        st.header("Filtros de Siting")
+        st.info(f"Fonte ativa: **{data['fonte']}**")
+
+        agentes_disponiveis = sorted(df_rank["sig_agente"].unique().tolist())
+        agentes_sel = st.multiselect(
+            "Concessionárias (Nordeste)",
+            options=agentes_disponiveis,
+            default=agentes_disponiveis,
+        )
+
+        tiers_disponiveis = [
+            "Tier 1 - Candidato Prioritário",
+            "Tier 2 - Viável com Redundância",
+            "Tier 3 - Risco Elevado",
+        ]
+        tiers_sel = st.multiselect(
+            "Classificação ICR (Tier)",
+            options=tiers_disponiveis,
+            default=tiers_disponiveis,
+        )
+
+        min_uc = st.slider(
+            "Porte Mínimo do Conjunto (Consumidores Ativos)",
+            min_value=0,
+            max_value=int(df_rank["media_consumidores_ativos"].max()),
+            value=10000,
+            step=2500,
+        )
+
+        max_p90 = st.slider(
+            "Teto Máximo de Recomposição P90 (Horas)",
+            min_value=3.0,
+            max_value=float(np.ceil(df_rank["p90_h"].max())),
+            value=float(np.ceil(df_rank["p90_h"].max())),
+            step=0.5,
+        )
+
+        st.divider()
+        st.markdown(
+            "**Premissas Estatísticas:**\n"
+            "- Base: ~4,45M registos (10 distribuidoras)\n"
+            "- Filtro: Interrupções Não Programadas\n"
+            "- Corte de volume: ≥ P25 (2.412 ocorrências)"
+        )
+
+    df_filt = df_rank[
+        (df_rank["sig_agente"].isin(agentes_sel))
+        & (df_rank["tier_siting"].isin(tiers_sel))
+        & (df_rank["media_consumidores_ativos"] >= min_uc)
+        & (df_rank["p90_h"] <= max_p90)
+    ].copy()
+
+    # KPIs Executivos
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric(
+        "Conjuntos Filtrados",
+        f"{len(df_filt)} / {len(df_rank)}",
+        f"{(df_filt['tier_siting'] == 'Tier 1 - Candidato Prioritário').sum()} em Tier 1",
+    )
+
+    if not df_filt.empty:
+        lider = df_filt.iloc[0]
+        col2.metric(
+            "Líder na Seleção (ICR)",
+            f"{lider['sig_agente']} ({int(lider['ide_conjunto_unidade_consumidora'])})",
+            f"ICR {lider['icr_score']:.2f} | P90 {lider['p90_h']:.2f}h",
+        )
+        col3.metric(
+            "Mediana P90 da Seleção",
+            f"{df_filt['p90_h'].median():.2f} h",
+            f"P99 mediano: {df_filt['p99_h'].median():.2f} h",
+        )
+        col4.metric(
+            "Consumidores Cobertos",
+            f"{df_filt['media_consumidores_ativos'].sum():,.0f}".replace(",", "."),
+            f"Média {df_filt['media_consumidores_ativos'].mean():,.0f} UC/conj.".replace(",", "."),
+        )
+    else:
+        st.warning("Nenhum conjunto corresponde aos filtros selecionados na barra lateral.")
+        st.stop()
+
+    # Navegação por Abas
+    tab1, tab2, tab3, tab4 = st.tabs(
+        [
+            "🎯 Matriz de Siting & Ranking ICR",
+            "🏢 Benchmarking & Nível de Tensão",
+            "📅 Sazonalidade & Curva Horária",
+            "📐 Metodologia & Data Quality",
+        ]
+    )
+
+    # -------------------------------------------------------------------------
+    # ABA 1: MATRIZ DE SITING & RANKING ICR
+    # -------------------------------------------------------------------------
+    with tab1:
+        st.subheader("Matriz de Siting: Escala da Rede vs. Tempo de Recomposição (P90)")
+        fig_scatter = px.scatter(
+            df_filt,
+            x="media_consumidores_ativos",
+            y="p90_h",
+            color="icr_score",
+            size="total_ocorrencias",
+            hover_name="sig_agente",
+            hover_data={
+                "ranking_geral": True,
+                "ide_conjunto_unidade_consumidora": True,
+                "tier_siting": True,
+                "icr_score": ":.2f",
+                "media_consumidores_ativos": ":,.0f",
+                "taxa_falhas_por_mil_uc": ":.2f",
+                "p50_h": ":.2f",
+                "p90_h": ":.2f",
+                "p99_h": ":.2f",
+            },
+            color_continuous_scale="Viridis",
+            log_x=True,
+            labels={
+                "media_consumidores_ativos": "Consumidores Ativos (Escala Log)",
+                "p90_h": "Tempo P90 (Horas)",
+                "icr_score": "Score ICR",
+                "ranking_geral": "Rank Geral",
+                "ide_conjunto_unidade_consumidora": "Conjunto ID",
+                "tier_siting": "Tier",
+                "taxa_falhas_por_mil_uc": "Falhas / mil UC",
+                "p50_h": "P50 (h)",
+                "p99_h": "P99 (h)",
+            },
+            height=500,
+        )
+        fig_scatter.add_hline(
+            y=10.0,
+            line_dash="dash",
+            line_color="#0D9488",
+            annotation_text="Meta SLA Referência (P90 = 10h)",
+            annotation_position="top left",
+        )
+        fig_scatter.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_scatter, use_container_width=True)
+
+        st.subheader("Tabela de Classificação dos Conjuntos Elétricos")
+        cols_tabela = [
+            "ranking_geral",
+            "sig_agente",
+            "ide_conjunto_unidade_consumidora",
+            "tier_siting",
+            "icr_score",
+            "media_consumidores_ativos",
+            "total_ocorrencias",
+            "taxa_falhas_por_mil_uc",
+            "p50_h",
+            "p90_h",
+            "p99_h",
+        ]
+        st.dataframe(
+            df_filt[cols_tabela],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "ranking_geral": st.column_config.NumberColumn("Rank", format="%d"),
+                "sig_agente": "Distribuidora",
+                "ide_conjunto_unidade_consumidora": st.column_config.NumberColumn("Conjunto", format="%d"),
+                "tier_siting": "Classificação",
+                "icr_score": st.column_config.ProgressColumn(
+                    "Índice ICR", min_value=0, max_value=100, format="%.2f"
+                ),
+                "media_consumidores_ativos": st.column_config.NumberColumn("Consumidores", format="%d"),
+                "total_ocorrencias": st.column_config.NumberColumn("Ocorrências", format="%d"),
+                "taxa_falhas_por_mil_uc": st.column_config.NumberColumn("Falhas/mil UC", format="%.2f"),
+                "p50_h": st.column_config.NumberColumn("P50 (h)", format="%.2f"),
+                "p90_h": st.column_config.NumberColumn("P90 (h)", format="%.2f"),
+                "p99_h": st.column_config.NumberColumn("P99 (h)", format="%.2f"),
+            },
+        )
+
+        csv_bytes = df_filt[cols_tabela].to_csv(sep=";", index=False).encode("utf-8-sig")
+        st.download_button(
+            label="📥 Exportar Seleção Atual (CSV)",
+            data=csv_bytes,
+            file_name="siting_conjuntos_filtrados.csv",
+            mime="text/csv",
+        )
+
+    # -------------------------------------------------------------------------
+    # ABA 2: BENCHMARKING & NÍVEL DE TENSÃO
+    # -------------------------------------------------------------------------
+    with tab2:
+        if df_dist.empty or df_tensao.empty:
+            st.info("Conecte ao PostgreSQL para visualizar as views de distribuidoras e classes de tensão.")
+        else:
+            st.subheader("Assimetria entre P50, P90 e P99 por Concessionária")
+            df_dist_ord = df_dist.sort_values(by="p90_h", ascending=True)
+
+            fig_dumb = go.Figure()
+            for _, row in df_dist_ord.iterrows():
+                fig_dumb.add_trace(
+                    go.Scatter(
+                        x=[row["p50_h"], row["p99_h"]],
+                        y=[row["sig_agente"], row["sig_agente"]],
+                        mode="lines",
+                        line=dict(color="#CBD5E1", width=3),
+                        showlegend=False,
+                        hoverinfo="skip",
+                    )
+                )
+
+            fig_dumb.add_trace(
+                go.Scatter(
+                    x=df_dist_ord["p50_h"],
+                    y=df_dist_ord["sig_agente"],
+                    mode="markers",
+                    name="P50 (Mediana)",
+                    marker=dict(color="#0284C7", size=11),
+                )
+            )
+            fig_dumb.add_trace(
+                go.Scatter(
+                    x=df_dist_ord["p90_h"],
+                    y=df_dist_ord["sig_agente"],
+                    mode="markers",
+                    name="P90 (SLA 90%)",
+                    marker=dict(color="#D97706", size=12),
+                )
+            )
+            fig_dumb.add_trace(
+                go.Scatter(
+                    x=df_dist_ord["p99_h"],
+                    y=df_dist_ord["sig_agente"],
+                    mode="markers",
+                    name="P99 (Cauda Extrema)",
+                    marker=dict(color="#DC2626", size=12),
+                )
+            )
+            fig_dumb.update_layout(
+                xaxis_title="Duração da Interrupção Não Programada (Horas)",
+                yaxis_title="",
+                height=440,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=10, r=10, t=30, b=10),
+            )
+            st.plotly_chart(fig_dumb, use_container_width=True)
+
+            st.subheader("Comportamento por Classe de Tensão (Alta, Média e Baixa Tensão)")
+            df_t_filt = df_tensao[
+                (df_tensao["sig_agente"].isin(agentes_sel))
+                & (df_tensao["classe_tensao"] != "Não Informado")
+            ]
+            col_t1, col_t2 = st.columns(2)
+            with col_t1:
+                fig_t_p90 = px.bar(
+                    df_t_filt,
+                    x="sig_agente",
+                    y="p90_h",
+                    color="classe_tensao",
+                    barmode="group",
+                    title="Tempo de Recomposição P90 (Horas) por Tensão",
+                    labels={"sig_agente": "Distribuidora", "p90_h": "P90 (Horas)", "classe_tensao": "Classe"},
+                    color_discrete_sequence=["#0D9488", "#2563EB", "#F59E0B"],
+                )
+                st.plotly_chart(fig_t_p90, use_container_width=True)
+
+            with col_t2:
+                fig_t_chi = px.bar(
+                    df_t_filt,
+                    x="sig_agente",
+                    y="chi_total",
+                    color="classe_tensao",
+                    barmode="stack",
+                    title="Impacto Sistémico Acumulado (CHI Total)",
+                    labels={"sig_agente": "Distribuidora", "chi_total": "CHI Total", "classe_tensao": "Classe"},
+                    color_discrete_sequence=["#0D9488", "#2563EB", "#F59E0B"],
+                )
+                st.plotly_chart(fig_t_chi, use_container_width=True)
+
+    # -------------------------------------------------------------------------
+    # ABA 3: SAZONALIDADE & CURVA HORÁRIA
+    # -------------------------------------------------------------------------
+    with tab3:
+        if df_saz.empty or df_hora.empty:
+            st.info("Conecte ao PostgreSQL para visualizar a sazonalidade mensal e a curva horária.")
+        else:
+            st.subheader("Sazonalidade Mensal em Média e Alta Tensão (>= 1 kV)")
+            df_saz_filt = df_saz[df_saz["sig_agente"].isin(agentes_sel)]
+            df_mes = (
+                df_saz_filt.groupby("mes", as_index=False)
+                .agg(
+                    total_ocorrencias=("total_ocorrencias", "sum"),
+                    chi_total=("chi_total", "sum"),
+                    p90_medio=("p90_h", "mean"),
+                )
+                .sort_values("mes")
+            )
+            meses_nomes = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+            df_mes["mes_nome"] = df_mes["mes"].apply(lambda m: meses_nomes[m - 1])
+
+            fig_saz = make_subplots(specs=[[{"secondary_y": True}]])
+            fig_saz.add_trace(
+                go.Bar(
+                    x=df_mes["mes_nome"],
+                    y=df_mes["chi_total"] / 1e6,
+                    name="CHI Total (Milhões)",
+                    marker_color="#3B82F6",
+                ),
+                secondary_y=False,
+            )
+            fig_saz.add_trace(
+                go.Scatter(
+                    x=df_mes["mes_nome"],
+                    y=df_mes["p90_medio"],
+                    name="P90 Médio entre Distribuidoras (h)",
+                    mode="lines+markers",
+                    line=dict(color="#D97706", width=3),
+                ),
+                secondary_y=True,
+            )
+            fig_saz.update_yaxes(title_text="CHI Total (Milhões)", secondary_y=False)
+            fig_saz.update_yaxes(title_text="Duração P90 (Horas)", secondary_y=True)
+            fig_saz.update_layout(
+                height=400,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=10, r=10, t=30, b=10),
+            )
+            st.plotly_chart(fig_saz, use_container_width=True)
+
+            st.subheader("Perfil Horário de Ocorrências e Recomposição (Nordeste MT/AT)")
+            fig_hr = make_subplots(specs=[[{"secondary_y": True}]])
+            fig_hr.add_trace(
+                go.Scatter(
+                    x=df_hora["hora_dia"],
+                    y=df_hora["total_ocorrencias"],
+                    name="Volume de Ocorrências",
+                    fill="tozeroy",
+                    line=dict(color="#1D4ED8", width=2.5),
+                ),
+                secondary_y=False,
+            )
+            fig_hr.add_trace(
+                go.Scatter(
+                    x=df_hora["hora_dia"],
+                    y=df_hora["p90_h"],
+                    name="Tempo P90 (Horas)",
+                    mode="lines+markers",
+                    line=dict(color="#DC2626", width=2.5),
+                ),
+                secondary_y=True,
+            )
+            fig_hr.update_xaxes(tickmode="linear", tick0=0, dtick=1, title_text="Hora do Dia (00h–23h)")
+            fig_hr.update_yaxes(title_text="Total de Ocorrências", secondary_y=False)
+            fig_hr.update_yaxes(title_text="Duração P90 (Horas)", secondary_y=True)
+            fig_hr.update_layout(
+                height=400,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=10, r=10, t=30, b=10),
+            )
+            st.plotly_chart(fig_hr, use_container_width=True)
+
+    # -------------------------------------------------------------------------
+    # ABA 4: METODOLOGIA & DATA QUALITY
+    # -------------------------------------------------------------------------
+    with tab4:
+        st.subheader("Arquitetura do Pipeline e Formulação Matemática")
+        col_m1, col_m2 = st.columns(2)
+
+        with col_m1:
+            st.markdown(
+                """
+                #### 1. Modelagem Estatística Não Paramétrica
+                As durações de interrupções elétricas apresentam forte **assimetria positiva** (cauda longa à direita), invalidando médias e desvios-padrão clássicos:
+                - **P50 (Mediana):** Tempo típico de atendimento operacional.
+                - **P90:** Limiar de SLA que cobre 90% das ocorrências não programadas.
+                - **P99:** Dimensionamento de pior caso para autonomia de bancos de baterias (UPS) e grupos geradores.
+                - **CHI (Consumidores-Hora Interrompidos):** $\\text{CHI} = \\sum (N_{\\text{consumidores}} \\times \\Delta t_{\\text{horas}})$.
+                """
+            )
+
+        with col_m2:
+            st.markdown(
+                """
+                #### 2. Índice Composto de Resiliência (ICR: 0–100)
+                Aplicado sobre os **640 conjuntos elétricos** que superaram o corte dinâmico **P25 (≥ 2.412 ocorrências)**, com normalização robusta winsorizada (P01–P99):
+                - **35%** — Velocidade de recomposição `P90` (invertido)
+                - **25%** — Controle de cauda extrema `P99` (invertido)
+                - **20%** — Densidade de falhas por 1.000 consumidores (invertido)
+                - **10%** — Mediana de atendimento `P50` (invertido)
+                - **10%** — Porte da rede $\\ln(1 + \\text{Consumidores Ativos})$
+                """
+            )
+
+        st.divider()
+        st.subheader("Auditoria de Qualidade de Dados (Data Quality)")
+        st.warning(
+            "**Achado na Base Pública ANEEL 2025 (Nordeste):** A coluna `FatGeradorInterrupcao` "
+            "(fator gerador / causa raiz) apresenta **100% de valores nulos** nas 1.143.422 ocorrências "
+            "não programadas em Média e Alta Tensão, impedindo a desagregação direta entre falhas internas "
+            "de equipamento e eventos climáticos externos neste recorte."
+        )
+
+
+if __name__ == "__main__":
+    main()

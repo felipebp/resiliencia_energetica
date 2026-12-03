@@ -30,7 +30,13 @@ def get_engine():
     port = os.getenv("DB_PORT") or os.getenv("POSTGRES_PORT") or "5432"
     dbname = os.getenv("DB_NAME") or os.getenv("POSTGRES_DB") or "postgres"
     user = os.getenv("DB_USER") or os.getenv("POSTGRES_USER") or "postgres"
-    password = os.getenv("DB_PASSWORD") or os.getenv("POSTGRES_PASSWORD") or ""
+    password = (
+            os.getenv("DB_PASSWORD")
+            or os.getenv("DB_PASS")
+            or os.getenv("POSTGRES_PASSWORD")
+            or os.getenv("PGPASSWORD")
+            or ""
+    )
 
     encoded_pwd = quote_plus(password)
     conn_str = f"postgresql+psycopg2://{user}:{encoded_pwd}@{host}:{port}/{dbname}"

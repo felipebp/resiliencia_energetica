@@ -1,25 +1,31 @@
 import csv
 from io import StringIO
 import os
+from pathlib import Path
 import time
 import pandas as pd
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 
-# Carrega variáveis do arquivo .env
-load_dotenv()
+project_root = Path(__file__).resolve().parents[1]
+load_dotenv(project_root / ".env")
 
 CSV_PATH = os.getenv("CSV_PATH")
+password = (
+    os.getenv("DB_PASSWORD")
+    or os.getenv("DB_PASS")
+    or os.getenv("POSTGRES_PASSWORD")
+    or os.getenv("PGPASSWORD")
+)
 
-# Conexão segura com o PostgreSQL (evita quebra caso a senha tenha caracteres especiais como @ ou #)
 database_url = URL.create(
     drivername="postgresql+psycopg2",
-    username=os.getenv("DB_USER"),
-    password=os.getenv("DB_PASS"),
-    host=os.getenv("DB_HOST"),
-    port=int(os.getenv("DB_PORT", "5432")),
-    database=os.getenv("DB_NAME"),
+    username=os.getenv("DB_USER") or os.getenv("POSTGRES_USER") or "postgres",
+    password=password,
+    host=os.getenv("DB_HOST") or os.getenv("POSTGRES_HOST") or "localhost",
+    port=int(os.getenv("DB_PORT") or os.getenv("POSTGRES_PORT") or "5432"),
+    database=os.getenv("DB_NAME") or os.getenv("POSTGRES_DB") or "postgres",
 )
 engine = create_engine(database_url)
 

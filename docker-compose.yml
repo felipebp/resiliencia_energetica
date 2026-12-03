@@ -1,0 +1,13 @@
+cat << 'EOF' > docker-compose.yml
+services:
+  resiliencia-energetica:
+    build: .
+    container_name: resiliencia-energetica
+    restart: unless-stopped
+    ports:
+      - "8502:8501"
+    env_file:
+      - .env
+    environment:
+      - TZ=America/Fortaleza
+EOF

@@ -23,7 +23,7 @@ Este projeto transforma **~4,45 milhões de registros públicos da ANEEL (ano-ba
 2. **Como dimensionar redundância?** Qual a autonomia mínima exigida para bancos de baterias (UPS) e grupos geradores diesel (GMG) em cenários de pior caso (`P90` e `P99`)?
 3. **Quando mitigar riscos operacionais?** Quais meses e faixas horárias concentram o maior volume de ocorrências e a maior degradação no tempo de atendimento das equipes de campo?
 
-🔗 **Aplicação online:** [https://neonatoscan.site](https://neonatoscan.site)
+🔗 **Aplicação online:** [https://grid.datastats.site](https://grid.datastats.site)
 
 ## 2. Impacto e Aplicações Práticas
 

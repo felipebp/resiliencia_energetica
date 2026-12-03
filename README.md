@@ -7,6 +7,7 @@
 ![SQL](https://img.shields.io/badge/SQL-Analytics_%26_Window_Functions-CC2927?style=flat)
 ![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard_Interativa-FF4B4B?style=flat&logo=streamlit&logoColor=white)
 ![Plotly](https://img.shields.io/badge/Plotly-Visualiza%C3%A7%C3%B5es-3F4F75?style=flat&logo=plotly&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED?style=flat&logo=docker&logoColor=white)
 
 ---
 
@@ -24,16 +25,16 @@ Este projeto transforma **~4,45 milhões de registros públicos da ANEEL (ano-ba
 
 ## 2. Impacto e Aplicações Práticas
 
-* **Seleção de Terrenos (*Site Selection*):** Classificação objetiva de **640 conjuntos elétricos** por meio do **Índice Composto de Resiliência (`ICR`, escala 0–100)**, reduzindo o risco de escolha de subestações sujeitas a desligamentos recorrentes ou lentidão de recomposição.
-* **Engenharia de Confiabilidade e CAPEX/OPEX:** Substituição de estimativas médias por limiares probabilísticos (`P90` para acordos de nível de serviço e `P99` para autonomia máxima de geração própria), evitando subdimensionamento de reservas de combustível e baterias.
-* **Planejamento de Manutenção e Operação:** Identificação de janelas críticas sazonais (pico sistêmico em janeiro) e intradiárias (`11h` às `18h`, onde o `P90` ultrapassa `20 horas`), orientando bloqueios de manutenção preventiva e testes de carga.
+- **Seleção de Terrenos (*Site Selection*):** Classificação objetiva de **640 conjuntos elétricos** por meio do **Índice Composto de Resiliência (`ICR`, escala 0–100)**, reduzindo o risco de escolha de subestações sujeitas a desligamentos recorrentes ou lentidão de recomposição.
+- **Engenharia de Confiabilidade e CAPEX/OPEX:** Substituição de estimativas médias por limiares probabilísticos (`P90` para acordos de nível de serviço e `P99` para autonomia máxima de geração própria), evitando subdimensionamento de reservas de combustível e baterias.
+- **Planejamento de Manutenção e Operação:** Identificação de janelas críticas sazonais (pico sistêmico em janeiro) e intradiárias (`11h` às `18h`, onde o `P90` ultrapassa `20 horas`), orientando bloqueios de manutenção preventiva e testes de carga.
 
 ## 3. Arquitetura do Pipeline e Estrutura do Projeto
 
-O fluxo de dados foi desenhado com separação clara entre persistência relacional, agregação estatística no banco, modelagem multicritério em Python e consumo visual:
+O fluxo de dados foi desenhado com separação clara entre persistência relacional, agregação estatística no banco, modelagem multicritério em Python e consumo visual containerizado:
 
 ```text
-[Dados Abertos ANEEL 2025]
+[Dados Abertos ANEEL 2025 — data/]
           │
           ▼  (src/ingest.py)
 ┌───────────────────────────────────────────┐
@@ -52,6 +53,10 @@ O fluxo de dados foi desenhado com separação clara entre persistência relacio
           ▼  (src/scoring.py)        ▼  (src/visualize.py)      ▼  (app.py)
    Modelo ICR (0–100)         4 Gráficos Executivos       Dashboard Interativa
    640 Conjuntos Avaliados    (300 DPI em PNG)            (Streamlit + Plotly)
+          │                          │                          │
+          └──────► reports/ ◄────────┘                          ▼
+                                                      [Dockerfile + Compose]
+                                                       Deploy em Produção
 ```
 
 ### Organização dos Diretórios
@@ -59,6 +64,9 @@ O fluxo de dados foi desenhado com separação clara entre persistência relacio
 ```text
 resiliencia_energetica/
 ├── app.py                              # Aplicação web interativa (Streamlit + Plotly)
+├── Dockerfile                          # Imagem Docker para execução isolada da dashboard
+├── docker-compose.yml                  # Orquestração do container, rede, variáveis e porta (8502)
+├── data/                               # CSVs brutos da ANEEL (~4,45M registros — ignorado no Git)
 ├── sql/
 │   ├── 01_setup_analytics_layer.sql    # Criação do schema aneel_analytics e limpeza de tipos
 │   └── 02_views_analiticas.sql         # 5 views analíticas (distribuidoras, conjuntos, tensão, sazonalidade, hora)
@@ -69,8 +77,11 @@ resiliencia_energetica/
 ├── reports/
 │   ├── ranking_icr_conjuntos.csv       # Base consolidada dos 640 conjuntos pontuados (fallback da dashboard)
 │   └── figures/                        # Gráficos estáticos (300 DPI) renderizados neste README
-├── .env.example                        # Modelo de variáveis de ambiente para conexão com PostgreSQL
-├── .gitignore                          # Exclusão de credenciais (.env), ambientes virtuais e CSVs brutos
+├── .env                                # Credenciais de acesso ao PostgreSQL (ignorado no Git)
+├── .gitignore                          # Exclusão de credenciais (.env), ambientes virtuais, IDE e CSVs brutos
+├── .venv/                              # Ambiente virtual Python local (ignorado no Git)
+├── .idea/                              # Configurações locais da IDE PyCharm (ignorado no Git)
+├── README.md                           # Documentação técnica e executiva do projeto
 └── requirements.txt                    # Dependências Python do projeto
 ```
 
@@ -80,10 +91,10 @@ resiliencia_energetica/
 
 Para evitar distorções causadas por eventos climáticos severos na cauda da distribuição, todas as análises de duração foram calculadas diretamente no PostgreSQL via `PERCENTILE_CONT`:
 
-* **`P50` (Mediana):** Tempo típico de recomposição operacional.
-* **`P90`:** Limiar que cobre 90% das interrupções não programadas (referência de SLA).
-* **`P99`:** Limiar de cauda extrema para dimensionamento de autonomia de *backup* (UPS + geradores).
-* **`CHI` (Consumidores-Hora Interrompidos):** Pondera a duração da falha pelo alcance populacional/industrial atingido:
+- **`P50` (Mediana):** Tempo típico de recomposição operacional.
+- **`P90`:** Limiar que cobre 90% das interrupções não programadas (referência de SLA).
+- **`P99`:** Limiar de cauda extrema para dimensionamento de autonomia de *backup* (UPS + geradores).
+- **`CHI` (Consumidores-Hora Interrompidos):** Pondera a duração da falha pelo alcance populacional/industrial atingido:
 
 ```text
 CHI = Σ (Unidades Consumidoras Afetadas × Duração da Interrupção em Horas)
@@ -113,9 +124,9 @@ As métricas de cada conjunto passam por **winsorização (`P01`–`P99`)** e no
 
 Os conjuntos são classificados em três faixas de decisão:
 
-* **Tier 1 — Candidato Prioritário (`ICR >= 75`):** Alta resiliência; apto para cargas críticas com arquitetura padrão de redundância.
-* **Tier 2 — Viável com Redundância (`55 <= ICR < 75`):** Exige dupla alimentação em subestações distintas ou maior reserva de geração local.
-* **Tier 3 — Risco Elevado (`ICR < 55`):** Alta exposição a interrupções frequentes ou de longa duração.
+- **Tier 1 — Candidato Prioritário (`ICR >= 75`):** Alta resiliência; apto para cargas críticas com arquitetura padrão de redundância.
+- **Tier 2 — Viável com Redundância (`55 <= ICR < 75`):** Exige dupla alimentação em subestações distintas ou maior reserva de geração local.
+- **Tier 3 — Risco Elevado (`ICR < 55`):** Alta exposição a interrupções frequentes ou de longa duração.
 
 ## 5. Principais Resultados e Insights
 
@@ -125,8 +136,8 @@ Os conjuntos são classificados em três faixas de decisão:
 
 ### 5.2 Sazonalidade Mensal e Perfil Horário (Média e Alta Tensão `>= 1 kV`)
 
-* **Contraste Sazonal (3,2x em Impacto Sistêmico):** **Janeiro** concentra o pior cenário do ano (`112,6 milhões` de CHI e `P90` de `22,8 horas`), enquanto **agosto** representa a janela de maior estabilidade (`34,8 milhões` de CHI e `P90` de `12,7 horas`).
-* **Descolamento entre Volume e Duração ao Longo do Dia:** O volume de ocorrências atinge o pico às **`08h`** (`82,5 mil` registros), acompanhando a retomada da carga comercial/industrial. Já o tempo de recomposição degrada-se severamente entre **`11h` e `18h`**, mantendo `P90 > 20 horas` (máximo de `20,6 horas` às `12h`).
+- **Contraste Sazonal (3,2x em Impacto Sistêmico):** **Janeiro** concentra o pior cenário do ano (`112,6 milhões` de CHI e `P90` de `22,8 horas`), enquanto **agosto** representa a janela de maior estabilidade (`34,8 milhões` de CHI e `P90` de `12,7 horas`).
+- **Descolamento entre Volume e Duração ao Longo do Dia:** O volume de ocorrências atinge o pico às **`08h`** (`82,5 mil` registros), acompanhando a retomada da carga comercial/industrial. Já o tempo de recomposição degrada-se severamente entre **`11h` e `18h`**, mantendo `P90 > 20 horas` (máximo de `20,6 horas` às `12h`).
 
 | Sazonalidade Mensal (MT/AT) | Curva Horária de Risco (MT/AT) |
 | :---: | :---: |
@@ -136,9 +147,9 @@ Os conjuntos são classificados em três faixas de decisão:
 
 ![Matriz de Siting para Infraestruturas Críticas](reports/figures/04_matriz_siting_conjuntos.png)
 
-* **Liderança Geral:** O conjunto **14079** da **COSERN** (RN) ocupa o **1.º lugar no Nordeste** (`ICR = 95,31`), aliando grande porte (`60.541` consumidores ativos), baixa densidade de falhas (`98,58` ocorrências/mil UC) e recomposição rápida (`P90 = 7,13 h`; `P99 = 15,78 h`).
-* **Polos de Grande Escala:** Nove das dez distribuidoras possuem representantes em **Tier 1**, destacando-se o conjunto **15504** da **ENEL CE** (`ICR = 90,22`; `50.952` UC; `P90 = 6,91 h`) e o conjunto **16355** da **COELBA** (`ICR = 81,73`; `70.389` UC e a menor taxa de falhas entre os líderes estaduais, com `74,50` falhas/mil UC).
-* **Atenção no Piauí:** A **EQUATORIAL PI** não apresenta conjuntos em Tier 1; seu melhor candidato (**17261**, 348.º geral, `ICR = 65,86`) enquadra-se em **Tier 2**, demandando projeto reforçado de autonomia energética.
+- **Liderança Geral:** O conjunto **14079** da **COSERN** (RN) ocupa o **1.º lugar no Nordeste** (`ICR = 95,31`), aliando grande porte (`60.541` consumidores ativos), baixa densidade de falhas (`98,58` ocorrências/mil UC) e recomposição rápida (`P90 = 7,13 h`; `P99 = 15,78 h`).
+- **Polos de Grande Escala:** Nove das dez distribuidoras possuem representantes em **Tier 1**, destacando-se o conjunto **15504** da **ENEL CE** (`ICR = 90,22`; `50.952` UC; `P90 = 6,91 h`) e o conjunto **16355** da **COELBA** (`ICR = 81,73`; `70.389` UC e a menor taxa de falhas entre os líderes estaduais, com `74,50` falhas/mil UC).
+- **Atenção no Piauí:** A **EQUATORIAL PI** não apresenta conjuntos em Tier 1; seu melhor candidato (**17261**, 348.º geral, `ICR = 65,86`) enquadra-se em **Tier 2**, demandando projeto reforçado de autonomia energética.
 
 | Rank Geral | Distribuidora | Conjunto ID | Classificação (*Tier*) | Score ICR | Consumidores Ativos | Falhas / mil UC | P90 (h) | P99 (h) |
 | :---: | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -161,7 +172,7 @@ A aplicação `app.py` possui fallback automático para `reports/ranking_icr_con
 
 ```bash
 # 1. Clonar o repositório
-git clone https://github.com/felipebp/resiliencia_energetica.git
+git clone [https://github.com/felipebp/resiliencia_energetica.git](https://github.com/felipebp/resiliencia_energetica.git)
 cd resiliencia_energetica
 
 # 2. Criar e ativar ambiente virtual
@@ -178,7 +189,7 @@ streamlit run app.py
 
 ### Opção B — Reprodução Completa do Pipeline (PostgreSQL + ETL + Modelagem)
 
-1. **Configurar credenciais:** Copie `.env.example` para `.env` e preencha os dados de acesso ao seu servidor PostgreSQL (`DB_HOST`, `DB_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`).
+1. **Configurar credenciais:** Crie um arquivo `.env` na raiz do projeto e preencha os dados de acesso ao seu servidor PostgreSQL (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`).
 2. **Ingestão de dados:** Baixe os arquivos CSV de interrupções de energia elétrica (2025) no [Portal de Dados Abertos da ANEEL](https://dadosabertos.aneel.gov.br/), salve em `data/` e execute:
    ```bash
    python src/ingest.py
@@ -190,6 +201,16 @@ streamlit run app.py
    python src/visualize.py
    streamlit run app.py
    ```
+
+### Opção C — Deploy Containerizado via Docker (Produção / Home Lab)
+
+Com o arquivo `.env` configurado na raiz do diretório, execute o *build* e suba o serviço via Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+A aplicação ficará disponível em `http://localhost:8502` (ou no endereço IP do servidor configurado no `docker-compose.yml`).
 
 ## 7. Autor
 

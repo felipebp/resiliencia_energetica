@@ -15,7 +15,7 @@
 
 O Nordeste brasileiro consolidou-se como polo estratégico para a expansão de **data centers de hiperescala, plantas industriais eletrointensivas e complexos hospitalares**, impulsionado pela oferta de energia renovável e conectividade submarina. Contudo, a viabilidade operacional de cargas críticas depende diretamente da confiabilidade da rede de distribuição local e da velocidade de recomposição após falhas.
 
-Avaliações tradicionais baseadas apenas em médias anuais (como indicadores médios de duração) ocultam eventos extremos de longa duração devido à forte **assimetria positiva** das interrupções elétricas.
+Nesse sentido, avaliações tradicionais baseadas apenas em médias anuais (como indicadores médios de duração) ocultam eventos extremos de longa duração devido à forte **assimetria positiva** das interrupções elétricas.
 
 Este projeto transforma **~4,45 milhões de registros públicos da ANEEL (ano-base 2025)** nas **10 concessionárias do Nordeste** em um pipeline analítico ponta a ponta para responder a três perguntas de negócio:
 
@@ -25,7 +25,7 @@ Este projeto transforma **~4,45 milhões de registros públicos da ANEEL (ano-ba
 
 ## 2. Impacto e Aplicações Práticas
 
-- **Seleção de Terrenos (*Site Selection*):** Classificação objetiva de **640 conjuntos elétricos** por meio do **Índice Composto de Resiliência (`ICR`, escala 0–100)**, reduzindo o risco de escolha de subestações sujeitas a desligamentos recorrentes ou lentidão de recomposição.
+- **Seleção de Local de Implantação (*Site Selection*):** Classificação objetiva de **640 conjuntos elétricos** por meio do **Índice Composto de Resiliência (`ICR`, escala 0–100)**, reduzindo o risco de escolha de subestações sujeitas a desligamentos recorrentes ou lentidão de recomposição.
 - **Engenharia de Confiabilidade e CAPEX/OPEX:** Substituição de estimativas médias por limiares probabilísticos (`P90` para acordos de nível de serviço e `P99` para autonomia máxima de geração própria), evitando subdimensionamento de reservas de combustível e baterias.
 - **Planejamento de Manutenção e Operação:** Identificação de janelas críticas sazonais (pico sistêmico em janeiro) e intradiárias (`11h` às `18h`, onde o `P90` ultrapassa `20 horas`), orientando bloqueios de manutenção preventiva e testes de carga.
 
